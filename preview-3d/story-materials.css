@@ -1,7 +1,6 @@
 .clip h2{font-size:clamp(22px,3vw,40px);font-weight:550;letter-spacing:-.035em;margin:0 0 1em}
 html.mob-themed,html.mob-themed body,html.mob-themed .case-paper{background:var(--mob-tone);color:#f4eee5;--bg:var(--mob-tone);--paper:var(--mob-tone);--case-tone:var(--mob-tone)}
 html.mob-themed .case-paper :is(p,h1,h2,h3,figcaption,.eyebrow){color:inherit}
-html.mob-themed :is(.site-bar,.case-header,.header){background:linear-gradient(var(--mob-tone),color-mix(in srgb,var(--mob-tone) 65%,transparent));backdrop-filter:blur(12px)}
 .clip.mob-clip{margin:clamp(28px,5vw,72px) auto;width:100%;padding:0 0 2rem;color:inherit}.mob-clip video{width:100%;height:auto;aspect-ratio:16/9;background:#151414;display:block}.mob-clip a{display:inline-block;padding:12px 0;color:inherit;text-decoration:underline}
 .mob-load{position:fixed;z-index:30;bottom:6vh;left:50%;transform:translateX(-50%);padding:.6em 1em;border-radius:22px;background:#201f20e8;color:white;font:13px sans-serif;pointer-events:none}.mob-retry{display:block;padding:.6em 1em}
 
@@ -28,7 +27,6 @@ html[data-mob-project="cadillac-changsha"] {--mob-tone:#2c241e}
 html[data-mob-project="cadillac-outdoor-exhibition"] {--mob-tone:#242922}
 html[data-mob-project="xt5-phev-chongqing"] {--mob-tone:#292520}
 html[data-mob-project] body{background-color:var(--mob-tone)} html[data-mob-project] :is(.hero-figure,.opening-view,.case-screen,article>figure:first-of-type) img:not(.mob-loaded){background:var(--mob-hero, none) center/contain no-repeat}html.mob-themed :is(.case-screen,.case-tools,.case-screen .screen-bar){background-color:var(--mob-tone)}
-html.mob-themed .case-tools{background:linear-gradient(to bottom,color-mix(in srgb,var(--mob-tone) 90%,transparent),color-mix(in srgb,var(--mob-tone) 62%,transparent));backdrop-filter:blur(14px)}
 .editorial-reference-pair {
   display: grid;
   grid-template-columns: minmax(0, 3fr) minmax(0, 1fr);
@@ -87,14 +85,7 @@ html.mob-themed .case-tools{background:linear-gradient(to bottom,color-mix(in sr
   border-radius: 6px; flex: none;
 }
 .case-brand-return:focus-visible { outline: 2px solid currentColor; outline-offset: 4px; }
-.case-brand-logo { display: block; width: auto; height: 29px; max-width: 92px; object-fit: contain; filter: brightness(0) invert(.96); }
-.case-brand-logo--volvo { width: 83px; height: auto; }
-html[data-mob-project]:not([data-mob-project=""]) :is(.case-header, .site-bar, .topbar) { position: sticky; top: 0; }
-html[data-mob-project]:not([data-mob-project=""]) .topbar { background: linear-gradient(var(--mob-tone, #151419), transparent); backdrop-filter: blur(12px); }
-@media (max-width: 680px) {
-  .case-brand-logo { height: 23px; }
-  .case-brand-logo--volvo { width: 67px; height: auto; }
-}
+.case-brand-logo { display: block; width: auto; height: .72em; height: 1cap; max-width: none; filter: brightness(0) invert(.96); }
 @media (prefers-reduced-motion: no-preference) {
   .mob-media-awaiting { translate: 0 7px; opacity: .9; }
   .story .media-link, .editorial-story .case-figure, .chapter .case-figure { transition: translate 390ms ease-out, opacity 330ms ease-out; }
@@ -108,53 +99,115 @@ html[data-mob-project]:not([data-mob-project=""]) .topbar { background: linear-g
 
 .case-tools .case-brand-return { background: transparent; }
 
+
+.case-entry-intro {
+  max-width: 49rem;
+  margin: 0 0 clamp(18px, 3vh, 36px);
+  color: #f0e8dc;
+  font: 500 clamp(15px, 1.40vw, 20px)/1.65 system-ui, sans-serif;
+}
+.xt5-outreach .case-entry-intro { margin-inline: auto; text-align: center; }
+.hero-meta + .case-entry-intro, .case-headline + .case-entry-intro { margin-top: clamp(11px, 2.2vh, 22px); }
+@media (max-width: 680px) {
+  .case-entry-intro { margin-bottom: 17px; }
+  .xt5-outreach .case-entry-intro { text-align: start; }
+}
+
 @media (prefers-reduced-motion: no-preference) {
-  html[data-mob-arrival] { animation: none; background-color: var(--mob-handoff, var(--mob-tone, #101010)); }
-  html[data-mob-arrival="holding"] body { background-color: var(--mob-handoff, var(--mob-tone, #101010)); }
-  html[data-mob-arrival="holding"] main { opacity: 0; }
-  html[data-mob-arrival] [data-arrive] { animation: none; opacity: 1; transform: none; }
-  html[data-mob-arrival="playing"] [data-mob-phase="title"] {
-    animation: mob-destination-title 215ms cubic-bezier(.2,.65,.3,1) 98ms both;
+  html[data-mob-arrival] { animation: none; }
+  html[data-mob-arrival] :is([data-arrive], .detail-head, .case-heading, .detail-title h1, .opening-view) {
+    animation: none;
+    opacity: 1;
+    transform: none;
   }
-  html[data-mob-arrival="playing"] [data-mob-phase="meta"] {
-    animation: mob-destination-title 230ms ease-out 167ms both;
-  }
-  html[data-mob-arrival="playing"] [data-mob-hero="waiting"] { opacity: 0; }
-  html[data-mob-arrival="playing"] [data-mob-phase="hero"]:not([data-mob-hero="waiting"]) {
-    animation: mob-destination-image 290ms ease-out 233ms both;
-  }
-  .mob-arrival-bridge {
+  html[data-mob-arrival="holding"]::after, html[data-mob-arrival="shown"]::after {
+    content: "";
     position: fixed;
-    z-index: 30;
+    z-index: 90;
     inset: 0;
-    color: #f4eee5;
-    background: var(--mob-handoff, var(--mob-tone, #101010));
     pointer-events: none;
+    background: var(--mob-handoff, var(--mob-tone, #101010));
   }
-  .mob-arrival-bridge.is-review { background: transparent; }
-  .mob-arrival-bridge.is-clearing { animation: mob-handoff-dissolve 145ms ease both; }
+  html[data-mob-arrival="shown"]::after { animation: mob-case-reveal 275ms cubic-bezier(.2,.65,.28,1) both; }
 }
-@media (prefers-reduced-motion: reduce) {
-  .mob-arrival-bridge { display: none; }
+@keyframes mob-case-reveal {
+  from { opacity: 1; visibility: visible; }
+  to { opacity: 0; visibility: hidden; }
 }
-@keyframes mob-handoff-dissolve { to { opacity: 0; } }
-@keyframes mob-destination-title {
-  from { opacity: 0; transform: translateY(7px); }
-  to { opacity: 1; transform: none; }
+
+/* Sticky legacy shells keep their original flow height while the case continues behind them. */
+html[data-mob-project] .mob-case-masthead-shell {
+  position: sticky;
+  top: 0;
+  z-index: 20;
 }
-@keyframes mob-destination-image { from { opacity: 0; } to { opacity: 1; } }
-.mob-handoff-title {
-  position: fixed;
-  top: 36%;
-  inset-inline: max(5vw, 20px);
-  margin: 0;
-  color: #f4eee5;
-  text-align: center;
-  font: 720 clamp(35px, 6.9vw, 112px)/1.08 system-ui, sans-serif;
-  letter-spacing: -.04em;
-  text-wrap: balance;
+html[data-mob-project] body .mob-case-masthead {
+  --masthead-inset: env(safe-area-inset-top, 0px);
+  position: sticky;
+  top: 0;
+  z-index: 20;
+  isolation: isolate;
+  min-height: calc(49px + var(--masthead-inset));
+  padding-top: var(--masthead-inset);
+  background: transparent;
+  border-bottom: 0;
+  box-shadow: none;
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+}
+html[data-mob-project] body .mob-case-masthead.header {
+  position: relative;
+  top: auto;
+  margin-top: 0;
+}
+html[data-mob-project] body .mob-case-masthead.case-tools {
+  height: calc(62px + var(--masthead-inset));
+  margin-bottom: calc(-62px - var(--masthead-inset));
+}
+html[data-mob-project] body .mob-case-masthead::before {
+  content: "";
+  position: absolute;
+  z-index: -1;
+  top: 0;
+  left: 50%;
+  translate: -50% 0;
+  width: 100vw;
+  height: calc(clamp(76px, 10vh, 110px) + var(--masthead-inset));
+  background: linear-gradient(to bottom, color-mix(in srgb, var(--mob-tone, #151419) 84%, transparent), transparent);
+  -webkit-backdrop-filter: blur(14px);
+  backdrop-filter: blur(14px);
+  -webkit-mask-image: linear-gradient(#000 0%, rgba(0,0,0,.75) 43%, transparent);
+  mask-image: linear-gradient(#000 0%, rgba(0,0,0,.75) 43%, transparent);
   pointer-events: none;
 }
+html[data-mob-project] body .mob-case-masthead::after { content: none; }
+.mob-case-masthead .case-brand-return { color: #f4eee5; }
+.case-brand-lockup {
+  display: inline-flex;
+  align-items: baseline;
+  gap: clamp(7px, 1.5vw, 12px);
+  font: 800 24px/1 system-ui, sans-serif;
+  white-space: nowrap;
+}
+.case-brand-mob { letter-spacing: -.07em; }
+.case-brand-name { letter-spacing: -.04em; }
+.case-brand-cross { align-self: center; font-size: 13px; font-weight: 400; opacity: .72; }
 @media (max-width: 680px) {
-  .mob-handoff-title { top: 30%; font-size: clamp(32px, 8.6vw, 60px); }
+  .case-brand-lockup { font-size: 21px; }
+  .case-brand-lockup:has(.case-brand-logo--volvo) {
+    font-size: clamp(12px, calc((100vw - 160px) / 12.6), 21px);
+  }
+  .mob-case-masthead:has(.case-brand-logo--volvo) nav { white-space: nowrap; }
+}
+
+[data-mob-image-state="pending"] img { visibility: hidden; }
+[data-mob-image-state="pending"]::after {
+  content: attr(data-mob-decode);
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  color: #d1cac0;
+  font: 500 13px/1.4 system-ui, sans-serif;
+  pointer-events: none;
 }

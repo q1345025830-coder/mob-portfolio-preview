@@ -32,7 +32,6 @@ export function layoutFor(width, height, projectIds) {
   const narrow = width <= 680;
   const stepX = narrow ? Math.max(1, width * .51) : clamp(width * .248, 242, 555);
   const stepY = narrow ? Math.max(height * .365, 162) : clamp(height * .365, 217, 410);
-  const wide = narrow ? 0 : clamp((width / height - 1.36) / .6, 0, 1);
   const columns = Math.min(gridColumns, projectIds.length);
   const rows = Math.ceil(projectIds.length / columns);
   // Fill the short last row with existing projects so both edges tile continuously.
@@ -40,7 +39,7 @@ export function layoutFor(width, height, projectIds) {
     projectIds[i] ?? projectIds[(i * 7) % projectIds.length]);
   const rowEdges = Array.from({length: rows+1}, (_, i) => narrow || i <= 1 ? i - 1 : i - .75);
   const periodY = rowEdges.at(-1) - rowEdges[0];
-  return {width,height,narrow,wide,stepX,stepY,columns,rows,slots,rowEdges,periodY,
+  return {width,height,narrow,stepX,stepY,columns,rows,slots,rowEdges,periodY,
     homeX:narrow ? .5 : (columns-1)/2,homeY:narrow ? 1 : 0};
 }
 
@@ -81,7 +80,7 @@ function tileContent(tile, aspect, narrow) {
   const { cell } = tile;
   const insetX = narrow ? 7 : 15;
   const insetY = narrow ? 7 : 11;
-  const upperHeight = narrow ? 40 : 38;
+  const upperHeight = narrow ? 40 : 36;
   const lowerHeight = narrow ? 22 : 29;
   const gap = narrow ? 4 : 8;
   const bounds = {
@@ -110,29 +109,39 @@ function tileContent(tile, aspect, narrow) {
 
 
 export function project(x, y, layout, view) {
-  const { width, height, narrow, wide, stepX, stepY } = layout;
+  const { width, height, narrow, stepX, stepY } = layout;
   const zoom = 1 / (1 + view.pull * (narrow ? .045 : .145));
   const dx = (x - view.x * stepX + view.driftX) * zoom;
   const dy = (y - view.y * stepY + view.driftY) * zoom;
+  if (narrow) return projectPhone(dx, dy, y - view.y * stepY, layout, zoom);
+  const u = (dx / (width * .54)) ** 2;
+  const v = (dy / (height * .68)) ** 2;
+  const scale = 1 / (1 + .168 * u / (1 + .63 * u) + .044 * v / (1 + .40 * v));
+  const horizontal = dx * scale;
+  const radius = (2 * horizontal / width) ** 2;
+  // Ease into the edge limit so a cover crossing it never changes slope abruptly.
+  const edge = radius / Math.sqrt(1 + (radius / 1.65) ** 2);
+  const fromSeam = y - view.y * stepY;
+  const bend = fromSeam / (1 + .32 * (fromSeam / stepY) ** 2);
+  const bow = bend * zoom * edge * .213;
+  // Keep the lens centered on the viewport as the repeated plane moves beneath it.
+  return {
+    x: width * .5 + horizontal,
+    y: height * .49 + dy + bow,
+    scale,
+  };
+}
+
+function projectPhone(dx, dy, fromSeam, { width, height, stepY }, zoom) {
   const u = (dx / (width * .54)) ** 2;
   const v = (dy / (height * .58)) ** 2;
   const edgeX = u / (.54 + u);
   const edgeY = v / (.88 + v);
-  const scale = 1 / (1 + (narrow ? .048 : .11 + .13 * wide) * edgeX + (narrow ? .014 : .026) * edgeY);
-  // Columns stay quiet near the optical axis. Away from it, both ends of a
-  // column move outward, so the middle of each side visibly wraps inward.
-  const crossBend = narrow ? .07 + .035 * edgeX : .16 + .23 * wide + (.24 + .36 * wide) * edgeX;
-  const horizontal = dx * scale * (1 + crossBend * edgeY);
+  const scale = 1 / (1 + .048 * edgeX + .014 * edgeY);
+  const horizontal = dx * scale * (1 + (.07 + .035 * edgeX) * edgeY);
   const edge = Math.min(1.8, (2 * horizontal / width) ** 2);
-  const fromSeam = y - view.y * stepY;
   const bend = fromSeam / (1 + .30 * (fromSeam / stepY) ** 2);
-  const bow = bend * zoom * edge * (narrow ? .075 : .24 + .12 * wide);
-  // Keep the lens centered on the viewport as the repeated plane moves beneath it.
-  return {
-    x: width * .5 + horizontal,
-    y: height * (narrow ? .5 : .49) + dy + bow,
-    scale,
-  };
+  return { x: width * .5 + horizontal, y: height * .5 + dy + bend * zoom * edge * .075, scale };
 }
 
 function contains(outline, x, y) {
@@ -268,18 +277,23 @@ export function createScene(stage, links, { onRedraw, onFallback }) {
   const canvas = document.createElement('canvas');
   canvas.className = 'scene';
   canvas.setAttribute('aria-hidden', 'true');
-  let gl;
-  try {
-    gl = canvas.getContext('webgl', { alpha: true, antialias: true, depth: false });
-  } catch {
+  function unavailable(reason) {
+    stage.dataset.renderReason = reason;
     return null;
   }
-  if (!gl) return null;
+  let gl;
+  const attributes = { alpha: true, antialias: true, depth: false };
+  try {
+    gl = canvas.getContext('webgl', attributes) || canvas.getContext('experimental-webgl', attributes);
+  } catch {
+    return unavailable('webgl-context-error');
+  }
+  if (!gl) return unavailable('webgl-unavailable');
   const release = gl.getExtension('WEBGL_lose_context');
   const program = shaderProgram(gl);
   if (!program) {
     release?.loseContext();
-    return null;
+    return unavailable('webgl-shader');
   }
   const events = new AbortController();
   const { signal } = events;
@@ -373,7 +387,7 @@ export function createScene(stage, links, { onRedraw, onFallback }) {
       gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, image);
       return true;
     } catch {
-      onFallback();
+      onFallback('texture-upload');
       return false;
     }
   }
@@ -396,6 +410,8 @@ export function createScene(stage, links, { onRedraw, onFallback }) {
     const swatch = document.createElement('canvas');
     swatch.width = swatch.height = 3;
     const painter = swatch.getContext('2d');
+    card.loaded = true;
+    if (!painter) { onRedraw(); return; }
     painter.drawImage(card.picture, 0, 0, 3, 3);
     const field = painter.getImageData(0, 0, 3, 3);
     for (let i = 0; i < field.data.length; i += 4) {
@@ -413,12 +429,11 @@ export function createScene(stage, links, { onRedraw, onFallback }) {
     card.field ??= textureFor(gl);
     gl.bindTexture(gl.TEXTURE_2D, card.field);
     gl.texImage2D(gl.TEXTURE_2D,0,gl.RGBA,gl.RGBA,gl.UNSIGNED_BYTE,swatch);
-    card.loaded = true;
     onRedraw();
   };
   canvas.addEventListener('webglcontextlost', event => {
     event.preventDefault();
-    onFallback();
+    onFallback('webgl-context-lost');
   }, { signal });
   for (const card of cards) {
     card.picture.addEventListener('load', () => upload(card), { signal });

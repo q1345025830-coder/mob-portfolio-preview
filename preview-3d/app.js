@@ -1,6 +1,7 @@
-import { clamp, createScene, layoutFor, requestCover, viewForTile } from './surface.js?v=1124-5';
+import { clamp, createScene, layoutFor, requestCover, viewForTile } from './surface.js?v=1125-4';
 
 const stage = document.querySelector('.stage');
+stage.dataset.renderer = 'starting';
 const links = [...stage.querySelectorAll('.project')];
 const projectIds = links.map(link => link.dataset.project);
 const work = document.querySelector('#work');
@@ -16,13 +17,20 @@ const reduced = matchMedia('(prefers-reduced-motion: reduce)');
 const stateKey = 'mobPreviewGrid';
 const view = { x: 0, y: 0, pull: 0, driftX: 0, driftY: 0 };
 const velocity = { x: 0, y: 0 };
+const releaseWindow = 135;
 const smoothing = (rate, seconds) => 1 - Math.exp(-rate * seconds);
 let layout = layoutFor(innerWidth, innerHeight, projectIds);
 let preferredKey;
 let scene, press, mouse, hovered, returned, leaving;
 let ready = false, gridStarted = false, suppressClick = false, restoring = false;
-let frame = 0, lastFrame = 0, exitTimer = 0;
+let frame = 0, lastFrame = 0;
 let exitCurtain;
+let preparedCase, previewTimer;
+
+if (new URLSearchParams(location.search).has('diagnose')) {
+  stage.mobMotionSample = () => ({ ...view, hovering: hovered?.dataset.project || null,
+    dragging: Boolean(press?.dragging), gliding: Math.hypot(velocity.x, velocity.y) > .01 });
+}
 let section = 'work', workView = 'grid';
 const scrollOffsets = { grid: 0, list: 0, resume: 0 };
 const visibleMode = () => section === 'resume' ? 'resume' : workView;
@@ -56,6 +64,7 @@ for (const link of links) {
   row.href = link.href;
   row.dataset.project = id;
   if (link.dataset.caseTheme) row.dataset.caseTheme = link.dataset.caseTheme;
+  if (link.dataset.casePreview) row.dataset.casePreview = link.dataset.casePreview;
   row.append(label('row-name', title), label('row-brand', brand), label('row-kind', kind), label('row-year', year), projectArrow());
   const item = document.createElement('li');
   item.append(row);
@@ -187,8 +196,14 @@ function tick(now) {
 
   const hover = !press && !leaving && mouse ? linkAt(mouse.x, mouse.y) : null;
   const focused = document.activeElement?.matches('.project:focus-visible') ? document.activeElement : null;
+  if (hover !== hovered && mouse && !press && !leaving) scheduleCase(hover);
   highlight(leaving || hover || focused || returned || null);
-  scene?.draw(layout, view, press ? null : hovered, hover === hovered && mouse ? relativePoint(mouse.x,mouse.y) : null, preferredKey);
+  try {
+    scene?.draw(layout, view, press ? null : hovered, hover === hovered && mouse ? relativePoint(mouse.x,mouse.y) : null, preferredKey);
+  } catch (error) {
+    fallback('webgl-render-error', error);
+    return;
+  }
   // A stationary pointer can be crossed by a moving card even after the last animation step.
   if (moving || (mouse && !press && !leaving && hover !== linkAt(mouse.x, mouse.y))) redraw();
   else lastFrame = 0;
@@ -209,7 +224,10 @@ function refreshLayout() {
   redraw();
 }
 
-function fallback() {
+function fallback(reason = stage.dataset.renderReason || 'webgl-unavailable', error) {
+  stage.dataset.renderer = 'flat';
+  stage.dataset.renderReason = reason;
+  if (error) console.warn('MOB grid fell back to flat mode', error);
   ready = false;
   cancelAnimationFrame(frame);
   frame = lastFrame = 0;
@@ -218,7 +236,8 @@ function fallback() {
   highlight(null);
   stage.classList.remove('is-ready', 'is-dragging');
   document.body.classList.remove('is-spatial');
-  scene?.destroy();
+  try { scene?.destroy(); } catch (error) { console.warn('MOB WebGL cleanup', error); }
+  stage.querySelector('canvas.scene')?.remove();
   scene = null;
   for (const link of links) {
     requestCover(link.querySelector('.artwork img'), '(max-width: 680px) calc(100vw - 64px), min(45vw, 510px)', 'auto', 'lazy');
@@ -231,11 +250,11 @@ function clearReturned() {
 }
 
 function restoreEntry(resetOnReload = false) {
-  clearTimeout(exitTimer);
   leaving = null;
   delete document.body.dataset.caseTheme;
   exitCurtain?.remove();
   exitCurtain = null;
+  document.querySelector('[data-case-navigation]')?.remove();
   stage.classList.remove('is-leaving', 'is-case-leaving', 'is-dragging');
   clearReturned();
   stopGlide();
@@ -274,7 +293,9 @@ function restoreEntry(resetOnReload = false) {
 }
 
 function sample(event) {
-  return { x: event.clientX, y: event.clientY, time: performance.now() };
+  const now = performance.now();
+  const time = event.timeStamp > 0 && event.timeStamp <= now + 1 ? event.timeStamp : now;
+  return { x: event.clientX, y: event.clientY, time };
 }
 
 stage.addEventListener('pointerdown', event => {
@@ -283,6 +304,10 @@ stage.addEventListener('pointerdown', event => {
   suppressClick = Math.hypot(velocity.x, velocity.y) > .12;
   clearReturned();
   stopGlide();
+  if (event.pointerType === 'touch' && !suppressClick) {
+    const target = linkAt(event.clientX, event.clientY);
+    if (target?.dataset.casePreview && !reduced.matches) prepareCase(target);
+  }
   const start = sample(event);
   press = { id: event.pointerId, start, x: view.x, y: view.y, samples: [start], dragging: false };
   redraw();
@@ -307,7 +332,7 @@ window.addEventListener('pointermove', event => {
     }
     press.samples.push(point);
     // Keep the last point just outside the velocity window for interpolation at its edge.
-    while (press.samples.length > 2 && point.time - press.samples[1].time > 105) press.samples.shift();
+    while (press.samples.length > 2 && point.time - press.samples[1].time > releaseWindow) press.samples.shift();
   }
   redraw();
 });
@@ -332,8 +357,16 @@ function endPress(event, release) {
       const end = sample(event);
       // Holding still before release cancels the launch even after a fast earlier move.
       const last = drag.samples.at(-1);
-      if (end.time - last.time <= 105) {
-        const first = drag.samples.find(point => end.time - point.time <= 105) || last;
+      if (end.time - last.time <= releaseWindow) {
+        const cutoff = end.time - releaseWindow;
+        const index = drag.samples.findIndex(point => point.time >= cutoff);
+        let first = drag.samples[Math.max(0, index)];
+        if (index > 0) {
+          const older = drag.samples[index - 1];
+          const fraction = (cutoff - older.time) / Math.max(1, first.time - older.time);
+          first = { time: cutoff, x: older.x + (first.x - older.x) * fraction,
+            y: older.y + (first.y - older.y) * fraction };
+        }
         const seconds = Math.max(.025, (end.time - first.time) / 1000);
         velocity.x = clamp((first.x - end.x) / layout.stepX / seconds, -4, 4);
         velocity.y = clamp((first.y - end.y) / layout.stepY / seconds, -4, 4);
@@ -345,7 +378,7 @@ function endPress(event, release) {
 
 window.addEventListener('pointerup', event => {
   const tap = event.pointerType === 'touch' && press?.id === event.pointerId
-    && !press.dragging && !suppressClick && !leaving && performance.now() - press.start.time < 500;
+    && !press.dragging && !suppressClick && !leaving && sample(event).time - press.start.time < 500;
   const link = tap ? linkAt(event.clientX, event.clientY) : null;
   const startedOnLink = link && linkAt(press.start.x, press.start.y) === link;
   endPress(event, true);
@@ -418,33 +451,65 @@ stage.addEventListener('click', event => {
   exitToProject(link);
 });
 
+function prepareCase(link) {
+  const target = new URL(link.href);
+  target.hash = '';
+  if (target.origin !== location.origin || preparedCase?.href === target.href) return;
+
+  for (const node of preparedCase?.assets || []) node.remove();
+  const assets = [];
+  // The grid's persistent rules already cover cases with a first-screen preview.
+  if (link.dataset.casePreview && document.getElementById('case-document-hints') && HTMLScriptElement.supports?.('speculationrules')) {
+    preparedCase = { href: target.href, assets };
+    return;
+  }
+  // Prefetch the navigation itself so the browser can reuse it when following the link.
+  if (HTMLScriptElement.supports?.('speculationrules')) {
+    const hint = document.createElement('script');
+    hint.type = 'speculationrules';
+    hint.textContent = JSON.stringify({ prefetch: [{ urls: [target.href], eagerness: 'immediate' }] });
+    assets.push(hint);
+  } else {
+    const hint = document.createElement('link');
+    hint.rel = 'prefetch';
+    hint.href = target.href;
+    assets.push(hint);
+  }
+  preparedCase = { href: target.href, assets };
+  document.head.append(...assets);
+}
+
+function scheduleCase(link) {
+  clearTimeout(previewTimer);
+  if (!link?.dataset.caseTheme || leaving || restoring || reduced.matches) return;
+  previewTimer = setTimeout(() => prepareCase(link), 95);
+}
+
 function exitToProject(link) {
   leaving = link;
+  clearTimeout(previewTimer);
   stopGlide();
+  cancelAnimationFrame(frame);
+  frame = lastFrame = 0;
   const { caseTheme } = link.dataset;
-  const entersCase = Boolean(caseTheme) || link.hasAttribute('data-case-transition');
-  if (!entersCase) {
-    exitTimer = setTimeout(() => location.assign(link.href), 175);
+  const url = new URL(link.href);
+  if ((!caseTheme && !link.hasAttribute('data-case-transition')) || reduced.matches) {
+    location.assign(url.href);
     return;
   }
   if (caseTheme) document.body.dataset.caseTheme = caseTheme;
   if (gridVisible()) stage.classList.add('is-case-leaving');
-  const curtain = document.createElement('div');
-  curtain.className = 'mob-entry-curtain';
-  curtain.setAttribute('aria-hidden', 'true');
-  const title = links.find(card => card.dataset.project === link.dataset.project)?.querySelector('.project-meta.name')?.textContent.trim();
-  let heading;
-  if (title) {
-    heading = document.createElement('span');
-    heading.className = 'mob-handoff-title';
-    heading.textContent = title;
-    curtain.append(heading);
+  const native = Boolean(link.dataset.casePreview && 'onpagereveal' in window);
+  if (native) {
+    const optIn = document.createElement('style');
+    optIn.dataset.caseNavigation = '';
+    optIn.textContent = '@view-transition { navigation: auto; }';
+    document.head.append(optIn);
   }
-  const url = new URL(link.href);
-  const prefetch = document.createElement('link');
-  prefetch.rel = 'prefetch';
-  prefetch.href = url.href;
-  document.head.append(prefetch);
+  const curtain = document.createElement('div');
+  curtain.className = 'mob-entry-curtain is-rising';
+  curtain.classList.toggle('is-tinted', native);
+  curtain.setAttribute('aria-hidden', 'true');
   document.body.append(curtain);
   exitCurtain = curtain;
 
@@ -452,47 +517,36 @@ function exitToProject(link) {
   function navigate() {
     if (sent || leaving !== link) return;
     sent = true;
-    clearTimeout(exitTimer);
     if (!reduced.matches) {
       try {
         sessionStorage.setItem('mobCaseArrival', JSON.stringify({
           destination: url.pathname + url.search + url.hash,
           color: getComputedStyle(curtain).backgroundColor,
-          title,
           sentAt: Date.now(),
+          native,
         }));
-      } catch { /* The destination can still use its normal direct entry. */ }
+      } catch { /* Standard navigation still works with storage disabled. */ }
     }
     location.assign(url.href);
   }
-  function covered() {
-    if (sent || leaving !== link || curtain.classList.contains('is-covered')) return;
-    curtain.classList.add('is-covered');
-    const deadline = performance.now() + 160;
-    // Keep this document on screen until the title has started painting over the color.
-    function holdForTitle() {
-      if (sent || leaving !== link) return;
-      if (heading && Number(getComputedStyle(heading).opacity) < .25 && performance.now() < deadline) {
-        requestAnimationFrame(holdForTitle);
-        return;
-      }
-      requestAnimationFrame(() => requestAnimationFrame(navigate));
-    }
-    requestAnimationFrame(holdForTitle);
-  }
-  curtain.addEventListener('animationend', covered, { once: true });
-  curtain.addEventListener('animationcancel', covered, { once: true });
-  requestAnimationFrame(() => {
-    if (leaving === link) curtain.classList.add('is-rising');
-  });
-  exitTimer = setTimeout(() => {
-    if (document.hidden || reduced.matches) navigate();
-    else {
-      covered();
-      exitTimer = setTimeout(navigate, 180);
-    }
-  }, 740);
+
+  prepareCase(link);
+  const navigationTimer = setTimeout(navigate, 185);
+  curtain.addEventListener('animationend', () => {
+    clearTimeout(navigationTimer);
+    navigate();
+  }, { once: true });
 }
+
+stage.addEventListener('pointerover', event => {
+  if (!ready && event.pointerType !== 'touch') scheduleCase(event.target.closest('a.project'));
+});
+stage.addEventListener('pointerleave', () => clearTimeout(previewTimer));
+stage.addEventListener('focusin', event => scheduleCase(event.target.closest('a.project')));
+list.addEventListener('pointerover', event => {
+  if (event.pointerType !== 'touch') scheduleCase(event.target.closest('.project-row'));
+});
+list.addEventListener('focusin', event => scheduleCase(event.target.closest('.project-row')));
 
 reset.addEventListener('click', () => {
   if (leaving) return;
@@ -511,6 +565,11 @@ reduced.addEventListener('change', () => {
   }
   redraw();
 });
+window.addEventListener('pagereveal', event => {
+  event.viewTransition?.ready.catch(() => {});
+  event.viewTransition?.updateCallbackDone.catch(() => {});
+  event.viewTransition?.finished.catch(() => {});
+});
 window.addEventListener('pageshow', event => {
   if (event.persisted) restoreEntry();
 });
@@ -518,8 +577,14 @@ window.addEventListener('pagehide', () => saveEntry(history.state?.[stateKey]?.p
 
 function startGrid() {
   gridStarted = true;
-  scene = createScene(stage, links, { onRedraw: redraw, onFallback: fallback });
+  try {
+    scene = createScene(stage, links, { onRedraw: redraw, onFallback: fallback });
+  } catch (error) {
+    fallback('webgl-start-error', error);
+    return;
+  }
   if (scene) {
+    stage.dataset.renderer = 'webgl';
     ready = true;
     stage.classList.add('is-ready');
   } else {
@@ -527,4 +592,5 @@ function startGrid() {
   }
 }
 restoreEntry(performance.getEntriesByType('navigation')[0]?.type === 'reload');
-new ResizeObserver(refreshLayout).observe(stage);
+if ('ResizeObserver' in window) new ResizeObserver(refreshLayout).observe(stage);
+else window.addEventListener('resize', refreshLayout);
